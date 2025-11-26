@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ai와 오목 게임</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f5f5f5;
+            margin: 0;
+            padding: 10px;
+        }
+
+        h1 {
+            color: #333;
+            margin: 10px 0 10px 0;
+            font-size: 24px;
+        }
+
+        /* --- 스코어보드 스타일 --- */
+        .scoreboard {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 15px;
+            background: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        .score-item {
+            font-size: 16px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+        }
+
+        .score-item span {
+            font-size: 20px;
+            margin-left: 8px;
+            color: #d32f2f;
+        }
+        
+        .score-item.player { color: #333; } /* 나 - 검은색 텍스트 */
+        .score-item.ai { color: #777; }     /* AI - 회색 텍스트 */
+
+        /* --- 컨트롤 영역 --- */
+        .controls {
+            margin-bottom: 15px;
+        }
+
+        button {
+            padding: 8px 16px;
+            font-size: 14px;
+            cursor: pointer;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            margin: 0 5px;
+            transition: background 0.3s;
+        }
+        
+        button:hover { background-color: #45a049; }
+        button.stop { background-color: #f44336; }
+        button.stop:hover { background-color: #d32f2f; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        #status {
+            margin-bottom: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #444;
+            height: 20px;
+        }
+
+        /* --- 오목판 스타일 (선 위에 착수) --- */
+        #board {
+            display: grid;
+            grid-template-columns: repeat(15, 36px);
+            grid-template-rows: repeat(15, 36px);
+            background-color: #DCB35C;
+            padding: 10px;
+            border-radius: 4px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+            user-select: none;
+        }
+
+        .intersection {
+            width: 36px;
+            height: 36px;
+            position: relative;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .intersection::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 0;
+            width: 100%;
+            height: 1px;
+            background-color: #000;
+            z-index: 1;
+        }
+
+        .intersection::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 0;
+            height: 100%;
+            width: 1px;
+            background-color: #000;
+            z-index: 1;
+        }
+
+        /* 가장자리 선 처리 */
+        .intersection[data-x="0"]::before { left: 50%; width: 50%; }
+        .intersection[data-x="14"]::before { width: 50%; }
+        .intersection[data-y="0"]::after { top: 50%; height: 50%; }
+        .intersection[data-y="14"]::after { height: 50%; }
+
+        /* 화점 */
+        .intersection.star-point .dot {
+            position: absolute;
+            width: 6px;
+            height: 6px;
+            background-color: #000;
+            border-radius: 50%;
+            z-index: 1;
+        }
+
+        /* --- 돌 스타일 --- */
+        .stone {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            z-index: 2;
+            box-shadow: 2px 2px 3px rgba(0,0,0,0.4);
+            position: relative;
+        }
+
+        .stone.black { background: radial-gradient(circle at 35% 35%, #666, #000); }
+        .stone.white { background: radial-gradient(circle at 35% 35%, #fff, #ddd); border: 1px solid #ccc; }
+        
+        .last-move::after {
+            content: '';
+            position: absolute;
+            width: 6px;
+            height: 6px;
+            background-color: red;
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 3;
+            box-shadow: 0 0 2px rgba(255,0,0,0.8);
+        }
+    </style>
+</head>
+<body>
+
+    <h1>ai와 오목 게임</h1>
+
+    <!-- 전적 표시 영역 -->
+    <div class="scoreboard">
+        <div class="score-item player">
+            나 (흑) <span id="playerScore">0</span>승
+        </div>
+        <div style="width: 1px; height: 20px; background: #ccc;"></div>
+        <div class="score-item ai">
+            AI (백) <span id="aiScore">0</span>승
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="startBtn" onclick="startGame()">게임 시작</button>
+        <button id="stopBtn" class="stop" onclick="stopGame()" disabled>게임 중지</button>
+    </div>
+
+    <div id="status">게임 시작 버튼을 눌러주세요.</div>
+    <div id="board"></div>
+
+    <script>
+        const BOARD_SIZE = 15;
+        const boardElement = document.getElementById('board');
+        const statusElement = document.getElementById('status');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const playerScoreEl = document.getElementById('playerScore');
+        const aiScoreEl = document.getElementById('aiScore');
+
+        let boardState = [];
+        let gameActive = false;
+        let currentPlayer = 1; // 1: 흑, 2: 백
+        
+        // 전적 변수
+        let playerWins = 0;
+        let aiWins = 0;
+
+        const starPoints = [[3, 3], [11, 3], [7, 7], [3, 11], [11, 11]];
+
+        function initBoard() {
+            boardElement.innerHTML = '';
+            boardState = Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
+            
+            for (let y = 0; y < BOARD_SIZE; y++) {
+                for (let x = 0; x < BOARD_SIZE; x++) {
+                    const intersection = document.createElement('div');
+                    intersection.classList.add('intersection');
+                    intersection.dataset.x = x;
+                    intersection.dataset.y = y;
+                    
+                    if (isStarPoint(x, y)) {
+                        intersection.classList.add('star-point');
+                        const dot = document.createElement('div');
+                        dot.classList.add('dot');
+                        intersection.appendChild(dot);
+                    }
+
+                    intersection.addEventListener('click', handleCellClick);
+                    boardElement.appendChild(intersection);
+                }
+            }
+        }
+
+        function isStarPoint(x, y) {
+            return starPoints.some(p => p[0] === x && p[1] === y);
+        }
+
+        function startGame() {
+            initBoard();
+            gameActive = true;
+            currentPlayer = 1;
+            statusElement.innerText = "당신의 차례입니다 (흑돌)";
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+        }
+
+        function stopGame() {
+            gameActive = false;
+            statusElement.innerText = "게임이 중지되었습니다.";
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+        }
+
+        function handleCellClick(e) {
+            if (!gameActive || currentPlayer !== 1) return;
+
+            let target = e.target;
+            while (!target.classList.contains('intersection')) {
+                target = target.parentElement;
+                if (!target) return;
+            }
+
+            const x = parseInt(target.dataset.x);
+            const y = parseInt(target.dataset.y);
+
+            if (boardState[y][x] !== 0) return;
+
+            placeStone(x, y, 1);
+
+            if (checkWin(x, y, 1)) {
+                setTimeout(() => endGame("당신의 승리입니다!", 'player'), 10);
+                return;
+            }
+
+            currentPlayer = 2;
+            statusElement.innerText = "컴퓨터 생각 중...";
+            setTimeout(computerMove, 500);
+        }
+
+        function placeStone(x, y, player) {
+            boardState[y][x] = player;
+            const index = y * BOARD_SIZE + x;
+            const intersection = boardElement.children[index];
+            
+            const stone = document.createElement('div');
+            stone.classList.add('stone');
+            stone.classList.add(player === 1 ? 'black' : 'white');
+            stone.classList.add('last-move');
+            
+            document.querySelectorAll('.stone.last-move').forEach(el => {
+                if(el !== stone) el.classList.remove('last-move');
+            });
+
+            intersection.appendChild(stone);
+        }
+
+        function computerMove() {
+            if (!gameActive) return;
+
+            let bestScore = -1;
+            let bestMoves = [];
+
+            for (let y = 0; y < BOARD_SIZE; y++) {
+                for (let x = 0; x < BOARD_SIZE; x++) {
+                    if (boardState[y][x] === 0) {
+                        const score = evaluatePosition(x, y);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestMoves = [{x, y}];
+                        } else if (score === bestScore) {
+                            bestMoves.push({x, y});
+                        }
+                    }
+                }
+            }
+
+            if (bestMoves.length > 0) {
+                const move = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+                placeStone(move.x, move.y, 2);
+
+                if (checkWin(move.x, move.y, 2)) {
+                    setTimeout(() => endGame("컴퓨터의 승리입니다.", 'ai'), 10);
+                } else {
+                    currentPlayer = 1;
+                    statusElement.innerText = "당신의 차례입니다 (흑돌)";
+                }
+            }
+        }
+
+        function evaluatePosition(x, y) {
+            let score = 0;
+            const center = Math.floor(BOARD_SIZE / 2);
+            score += (BOARD_SIZE - Math.abs(x - center) - Math.abs(y - center));
+            score += checkLineScore(x, y, 2) * 1.2; 
+            score += checkLineScore(x, y, 1); 
+            return score;
+        }
+
+        function checkLineScore(x, y, player) {
+            const directions = [[1, 0], [0, 1], [1, 1], [1, -1]];
+            let maxScore = 0;
+
+            for (let [dx, dy] of directions) {
+                let count = 1;
+                let openEnds = 0;
+
+                let i = 1;
+                while (true) {
+                    const nx = x + dx * i;
+                    const ny = y + dy * i;
+                    if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                    if (boardState[ny][nx] === player) count++;
+                    else if (boardState[ny][nx] === 0) { openEnds++; break; }
+                    else break;
+                    i++;
+                }
+
+                i = 1;
+                while (true) {
+                    const nx = x - dx * i;
+                    const ny = y - dy * i;
+                    if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                    if (boardState[ny][nx] === player) count++;
+                    else if (boardState[ny][nx] === 0) { openEnds++; break; }
+                    else break;
+                    i++;
+                }
+
+                if (count >= 5) maxScore += 100000;
+                else if (count === 4 && openEnds > 0) maxScore += 10000;
+                else if (count === 3 && openEnds > 1) maxScore += 1000;
+                else if (count === 3 && openEnds > 0) maxScore += 100;
+                else if (count === 2 && openEnds > 1) maxScore += 10;
+            }
+            return maxScore;
+        }
+
+        function checkWin(x, y, player) {
+            const directions = [[1, 0], [0, 1], [1, 1], [1, -1]];
+            for (let [dx, dy] of directions) {
+                let count = 1;
+                for (let i = 1; i < 5; i++) {
+                    const nx = x + dx * i;
+                    const ny = y + dy * i;
+                    if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && boardState[ny][nx] === player) count++;
+                    else break;
+                }
+                for (let i = 1; i < 5; i++) {
+                    const nx = x - dx * i;
+                    const ny = y - dy * i;
+                    if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE && boardState[ny][nx] === player) count++;
+                    else break;
+                }
+                if (count >= 5) return true;
+            }
+            return false;
+        }
+
+        // 승리 판정 및 전적 업데이트
+        function endGame(message, winner) {
+            statusElement.innerText = message;
+            gameActive = false;
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+
+            if (winner === 'player') {
+                playerWins++;
+                playerScoreEl.innerText = playerWins;
+            } else if (winner === 'ai') {
+                aiWins++;
+                aiScoreEl.innerText = aiWins;
+            }
+            
+            alert(message);
+        }
+
+        initBoard();
+    </script>
+</body>
+</html>
